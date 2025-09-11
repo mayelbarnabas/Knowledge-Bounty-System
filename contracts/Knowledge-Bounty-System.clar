@@ -8,6 +8,10 @@
 (define-constant ERR_INVALID_ANSWER (err u106))
 (define-constant ERR_CANNOT_VOTE_OWN (err u107))
 
+(define-constant ERR_INVALID_RATING (err u108))
+(define-constant ERR_ALREADY_RATED (err u109))
+(define-constant ERR_NOT_BOUNTY_CREATOR (err u110))
+
 (define-data-var next-bounty-id uint u1)
 (define-data-var next-answer-id uint u1)
 
@@ -198,6 +202,68 @@
         answers-submitted: (+ (get answers-submitted current-stats) answers-delta),
         bounties-won: (+ (get bounties-won current-stats) wins-delta),
         total-earned: (+ (get total-earned current-stats) earnings-delta)
+      }
+    )
+  )
+)
+
+
+(define-map answer-ratings
+  { answer-id: uint }
+  { rating: uint, rated-by: principal }
+)
+
+(define-map user-reputation
+  { user: principal }
+  { total-rating-points: uint, total-ratings: uint, average-rating: uint }
+)
+
+(define-public (rate-answer (answer-id uint) (rating uint))
+  (let ((answer (unwrap! (map-get? answers { answer-id: answer-id }) ERR_INVALID_ANSWER))
+        (bounty-id (get bounty-id answer))
+        (bounty (unwrap! (map-get? bounties { bounty-id: bounty-id }) ERR_BOUNTY_NOT_FOUND))
+        (answer-author (get author answer)))
+    (asserts! (is-eq tx-sender (get creator bounty)) ERR_NOT_BOUNTY_CREATOR)
+    (asserts! (and (>= rating u1) (<= rating u5)) ERR_INVALID_RATING)
+    (asserts! (is-none (map-get? answer-ratings { answer-id: answer-id })) ERR_ALREADY_RATED)
+    (asserts! (is-eq (get status bounty) "completed") ERR_BOUNTY_EXPIRED)
+    
+    (map-set answer-ratings { answer-id: answer-id } { rating: rating, rated-by: tx-sender })
+    (update-user-reputation answer-author rating)
+    (ok true)
+  )
+)
+
+(define-read-only (get-answer-rating (answer-id uint))
+  (map-get? answer-ratings { answer-id: answer-id })
+)
+
+(define-read-only (get-user-reputation (user principal))
+  (default-to 
+    { total-rating-points: u0, total-ratings: u0, average-rating: u0 }
+    (map-get? user-reputation { user: user })
+  )
+)
+
+(define-read-only (calculate-reputation-score (user principal))
+  (let ((reputation (get-user-reputation user)))
+    (if (> (get total-ratings reputation) u0)
+      (/ (* (get total-rating-points reputation) u100) (get total-ratings reputation))
+      u0
+    )
+  )
+)
+
+(define-private (update-user-reputation (user principal) (new-rating uint))
+  (let ((current-rep (get-user-reputation user))
+        (new-total-points (+ (get total-rating-points current-rep) new-rating))
+        (new-total-ratings (+ (get total-ratings current-rep) u1)))
+    (map-set user-reputation
+      { user: user }
+      { 
+        total-rating-points: new-total-points,
+        total-ratings: new-total-ratings,
+        average-rating: (/ new-total-points new-total-ratings)
       }
     )
   )
