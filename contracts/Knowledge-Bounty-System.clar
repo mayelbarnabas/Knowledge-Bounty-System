@@ -268,3 +268,90 @@
     )
   )
 )
+
+(define-constant ERR_SPONSORSHIP_AMOUNT_ZERO (err u111))
+(define-constant ERR_CANNOT_SPONSOR_COMPLETED (err u112))
+
+(define-map bounty-sponsorships
+  { bounty-id: uint, sponsor: principal }
+  { amount: uint, sponsored-block: uint }
+)
+
+(define-map sponsor-stats
+  { sponsor: principal }
+  { total-sponsored: uint, bounties-sponsored: uint }
+)
+
+(define-map bounty-total-sponsorships
+  { bounty-id: uint }
+  { total-amount: uint, sponsor-count: uint }
+)
+
+(define-public (sponsor-bounty (bounty-id uint) (amount uint))
+  (let ((bounty (unwrap! (map-get? bounties { bounty-id: bounty-id }) ERR_BOUNTY_NOT_FOUND))
+        (existing-sponsorship (map-get? bounty-sponsorships { bounty-id: bounty-id, sponsor: tx-sender }))
+        (bounty-totals (default-to { total-amount: u0, sponsor-count: u0 } 
+                         (map-get? bounty-total-sponsorships { bounty-id: bounty-id }))))
+    (asserts! (> amount u0) ERR_SPONSORSHIP_AMOUNT_ZERO)
+    (asserts! (is-eq (get status bounty) "active") ERR_CANNOT_SPONSOR_COMPLETED)
+    (asserts! (< stacks-block-height (get expiry-block bounty)) ERR_BOUNTY_EXPIRED)
+    
+    (try! (stx-transfer? amount tx-sender (as-contract tx-sender)))
+    
+    (map-set bounties
+      { bounty-id: bounty-id }
+      (merge bounty { reward: (+ (get reward bounty) amount) })
+    )
+    
+    (map-set bounty-sponsorships
+      { bounty-id: bounty-id, sponsor: tx-sender }
+      { 
+        amount: (+ amount (default-to u0 (get amount existing-sponsorship))),
+        sponsored-block: stacks-block-height
+      }
+    )
+    
+    (map-set bounty-total-sponsorships
+      { bounty-id: bounty-id }
+      { 
+        total-amount: (+ (get total-amount bounty-totals) amount),
+        sponsor-count: (if (is-none existing-sponsorship) 
+                        (+ (get sponsor-count bounty-totals) u1)
+                        (get sponsor-count bounty-totals))
+      }
+    )
+    
+    (update-sponsor-stats tx-sender amount (is-none existing-sponsorship))
+    (ok true)
+  )
+)
+
+(define-read-only (get-bounty-sponsorship (bounty-id uint) (sponsor principal))
+  (map-get? bounty-sponsorships { bounty-id: bounty-id, sponsor: sponsor })
+)
+
+(define-read-only (get-bounty-sponsorship-totals (bounty-id uint))
+  (default-to { total-amount: u0, sponsor-count: u0 }
+    (map-get? bounty-total-sponsorships { bounty-id: bounty-id })
+  )
+)
+
+(define-read-only (get-sponsor-stats (sponsor principal))
+  (default-to { total-sponsored: u0, bounties-sponsored: u0 }
+    (map-get? sponsor-stats { sponsor: sponsor })
+  )
+)
+
+(define-private (update-sponsor-stats (sponsor principal) (amount uint) (is-new-bounty bool))
+  (let ((current-stats (get-sponsor-stats sponsor)))
+    (map-set sponsor-stats
+      { sponsor: sponsor }
+      {
+        total-sponsored: (+ (get total-sponsored current-stats) amount),
+        bounties-sponsored: (if is-new-bounty 
+                              (+ (get bounties-sponsored current-stats) u1)
+                              (get bounties-sponsored current-stats))
+      }
+    )
+  )
+)
