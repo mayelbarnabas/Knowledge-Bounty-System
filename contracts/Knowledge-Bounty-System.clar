@@ -12,6 +12,17 @@
 (define-constant ERR_ALREADY_RATED (err u109))
 (define-constant ERR_NOT_BOUNTY_CREATOR (err u110))
 
+(define-constant MILESTONE_10 u10)
+(define-constant MILESTONE_25 u25)
+(define-constant MILESTONE_50 u50)
+(define-constant MILESTONE_100 u100)
+(define-constant REWARD_10 u100000)
+(define-constant REWARD_25 u300000)
+(define-constant REWARD_50 u750000)
+(define-constant REWARD_100 u2000000)
+(define-constant ERR_MILESTONE_NOT_REACHED (err u113))
+(define-constant ERR_MILESTONE_CLAIMED (err u114))
+
 (define-data-var next-bounty-id uint u1)
 (define-data-var next-answer-id uint u1)
 
@@ -354,4 +365,75 @@
       }
     )
   )
+)
+
+
+(define-map contributor-milestones
+  { user: principal }
+  { qualified-answers: uint, milestone-10: bool, milestone-25: bool, milestone-50: bool, milestone-100: bool }
+)
+
+(define-map milestone-treasury
+  { id: uint }
+  { balance: uint }
+)
+
+(define-public (claim-milestone (milestone uint))
+  (let ((user-milestones (default-to 
+          { qualified-answers: u0, milestone-10: false, milestone-25: false, milestone-50: false, milestone-100: false }
+          (map-get? contributor-milestones { user: tx-sender })))
+        (qualified-count (get qualified-answers user-milestones)))
+    (asserts! (or (is-eq milestone MILESTONE_10) (is-eq milestone MILESTONE_25) 
+                  (is-eq milestone MILESTONE_50) (is-eq milestone MILESTONE_100)) ERR_INVALID_ANSWER)
+    (asserts! (>= qualified-count milestone) ERR_MILESTONE_NOT_REACHED)
+    
+    (if (is-eq milestone MILESTONE_10)
+      (begin
+        (asserts! (not (get milestone-10 user-milestones)) ERR_MILESTONE_CLAIMED)
+        (try! (as-contract (stx-transfer? REWARD_10 tx-sender tx-sender)))
+        (map-set contributor-milestones { user: tx-sender }
+          (merge user-milestones { milestone-10: true }))
+        (ok REWARD_10))
+      (if (is-eq milestone MILESTONE_25)
+        (begin
+          (asserts! (not (get milestone-25 user-milestones)) ERR_MILESTONE_CLAIMED)
+          (try! (as-contract (stx-transfer? REWARD_25 tx-sender tx-sender)))
+          (map-set contributor-milestones { user: tx-sender }
+            (merge user-milestones { milestone-25: true }))
+          (ok REWARD_25))
+        (if (is-eq milestone MILESTONE_50)
+          (begin
+            (asserts! (not (get milestone-50 user-milestones)) ERR_MILESTONE_CLAIMED)
+            (try! (as-contract (stx-transfer? REWARD_50 tx-sender tx-sender)))
+            (map-set contributor-milestones { user: tx-sender }
+              (merge user-milestones { milestone-50: true }))
+            (ok REWARD_50))
+          (begin
+            (asserts! (not (get milestone-100 user-milestones)) ERR_MILESTONE_CLAIMED)
+            (try! (as-contract (stx-transfer? REWARD_100 tx-sender tx-sender)))
+            (map-set contributor-milestones { user: tx-sender }
+              (merge user-milestones { milestone-100: true }))
+            (ok REWARD_100)))))
+  )
+)
+
+(define-read-only (get-contributor-milestones (user principal))
+  (default-to 
+    { qualified-answers: u0, milestone-10: false, milestone-25: false, milestone-50: false, milestone-100: false }
+    (map-get? contributor-milestones { user: user })
+  )
+)
+
+(define-read-only (get-next-milestone (user principal))
+  (let ((milestones (get-contributor-milestones user))
+        (count (get qualified-answers milestones)))
+    (if (< count MILESTONE_10) 
+      (some { target: MILESTONE_10, reward: REWARD_10, remaining: (- MILESTONE_10 count) })
+      (if (and (>= count MILESTONE_10) (< count MILESTONE_25))
+        (some { target: MILESTONE_25, reward: REWARD_25, remaining: (- MILESTONE_25 count) })
+        (if (and (>= count MILESTONE_25) (< count MILESTONE_50))
+          (some { target: MILESTONE_50, reward: REWARD_50, remaining: (- MILESTONE_50 count) })
+          (if (and (>= count MILESTONE_50) (< count MILESTONE_100))
+            (some { target: MILESTONE_100, reward: REWARD_100, remaining: (- MILESTONE_100 count) })
+            none)))))
 )
